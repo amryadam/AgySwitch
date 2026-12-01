@@ -79,6 +79,10 @@ public struct LocalizedText: Equatable {
         return Self(parts.map(\.english).joined(separator: " · "), parts.map(\.chinese).joined(separator: " · "))
     }
 
+    public static func quotasPartial(succeeded: Int, total: Int) -> Self {
+        Self("Updated \(succeeded) of \(total) quotas", "已更新 \(succeeded)/\(total) 个账号配额")
+    }
+
     public static func statusTitle(signedIn: Bool, accountCount: Int) -> Self {
         let login = (signedIn ? AppLabel.signedIn : .signedOut).text
         let accounts = accountCount == 1 ? "1 account" : "\(accountCount) accounts"
@@ -120,7 +124,7 @@ public enum AppLabel: CaseIterable {
         case .reloadClients: return .init("Reload Clients", "立即重载")
         case .reloadingClients: return .init("Reloading clients…", "正在重载客户端…")
         case .reloadResult: return .init("Client reload", "客户端重载结果")
-        case .checkQuotas: return .init("Check Quotas", "查询配额")
+        case .checkQuotas: return .init("Check Quotas", "查询全部配额")
         case .checkQuota: return .init("Check Quota", "查询配额")
         case .checkingQuota: return .init("Checking quota…", "正在查询配额…")
         case .quotaUnavailable: return .init("Quota unavailable", "配额获取失败")

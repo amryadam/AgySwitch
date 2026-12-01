@@ -91,26 +91,51 @@ public final class AccountPool {
 
     public func currentEmail() throws -> String? { try active()?.identity.email.lowercased() }
 
-    public func quotaTarget(accountID: String) throws -> (account: Account, raw: Data, isActive: Bool) {
+    public func quotaTarget(accountID: String) throws -> (account: Account, raw: Data, isActive: Bool, liveRaw: Data?) {
         try store.locked { registry in
             let account = registry.accounts[try index(for: accountID, in: registry)]
             let activeLogin = try active()
             let isActive = activeLogin?.identity.email.lowercased() == account.email.lowercased()
             if isActive, let activeLogin {
-                return (account, activeLogin.raw, true)
+                return (account, activeLogin.raw, true, activeLogin.raw)
             }
             guard let raw = try vault.read(account) else { throw AppError.missingSnapshot }
-            return (account, raw, false)
+            return (account, raw, false, activeLogin?.raw)
         }
     }
 
     public func persistRefreshedQuotaCredential(accountID: String, previousRaw: Data, updatedRaw: Data) throws {
         try store.locked(write: true) { registry in
             let account = registry.accounts[try index(for: accountID, in: registry)]
+            // Skip vault write-back if this account became the active login while the fetch ran.
+            if let current = try active(), current.identity.email.lowercased() == account.email.lowercased() {
+                return
+            }
             let identity = try Identity.parse(updatedRaw)
             guard identity.email.lowercased() == account.email.lowercased() else { return }
             guard try vault.read(account) == previousRaw else { return }
             try vault.write(account, raw: updatedRaw)
+        }
+    }
+
+    /// Verifies that a non-active quota fetch did not leak into the live macOS Keychain.
+    /// If the live Keychain was unexpectedly overwritten with `nonActiveEmail`, restores `expectedLiveRaw`
+    /// and returns `false`.
+    public func verifyNonActiveIsolation(expectedLiveRaw: Data?, nonActiveEmail: String) throws -> Bool {
+        try store.locked(write: true) { _ in
+            let observed = try readActive()
+            if observed == expectedLiveRaw { return true }
+            if let observed,
+               let identity = try? Identity.parse(observed),
+               identity.email.lowercased() == nonActiveEmail.lowercased() {
+                if let expectedLiveRaw {
+                    try keychain.write(service: MacKeychain.activeService,
+                                       account: MacKeychain.activeAccount,
+                                       raw: expectedLiveRaw)
+                }
+                return false
+            }
+            return true
         }
     }
 

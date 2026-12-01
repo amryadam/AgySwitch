@@ -73,7 +73,7 @@ public final class MenuModel: ObservableObject {
     @Published public var pendingClientReloads = 0
     @Published public var quotas: [String: QuotaState] = [:]
     public var checkingQuotas: Bool { quotas.values.contains(.loading) }
-    public var busy: Bool { accountActionInProgress || pendingClientReloads > 0 }
+    public var busy: Bool { accountActionInProgress || pendingClientReloads > 0 || checkingQuotas }
     @Published public var showsAddAccount = false
     @Published public var signInStarted = false {
         didSet { updateLoginPolling() }
@@ -113,7 +113,7 @@ public final class MenuModel: ObservableObject {
         }
         guard pool != snapshot else { return false }
         pool = snapshot
-        let validIDs = Set(snapshot.registry.accounts.map(\.accountID))
+        let validIDs = Set(snapshot.registry.accounts.map(\.id))
         quotas = quotas.filter { validIDs.contains($0.key) }
         return true
     }
@@ -275,7 +275,7 @@ public struct MenuPopoverView: View {
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(QuietIconStyle())
-            .disabled(accounts.isEmpty || model.checkingQuotas)
+            .disabled(accounts.isEmpty || model.busy)
             .accessibilityLabel(language[.checkQuotas])
 
             Button { model.send(.refresh) } label: {
@@ -372,10 +372,13 @@ public struct MenuPopoverView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
             }
-        } else if accounts.count > 7 {
-            ScrollView { rows }.frame(height: 370)
         } else {
-            rows
+            let needsScroll = accounts.count > 7 || (accounts.count > 4 && model.quotas.values.contains { $0 != .idle })
+            if needsScroll {
+                ScrollView { rows }.frame(height: 370)
+            } else {
+                rows
+            }
         }
     }
 
@@ -611,7 +614,7 @@ struct MoreButton: View {
         }
         add(.autoReload, .setAutoReload(!model.autoReload), checked: model.autoReload)
         add(.reloadMenu, .reloadClients, enabled: !model.busy)
-        add(.checkQuotas, .checkAllQuotas, enabled: !model.pool.registry.accounts.isEmpty && !model.checkingQuotas)
+        add(.checkQuotas, .checkAllQuotas, enabled: !model.pool.registry.accounts.isEmpty && !model.busy)
         menu.addItem(.separator())
         add(model.opensAtLogin ? .disableLoginItem : .enableLoginItem, .toggleLoginItem)
         add(.openLogs, .openLogs)
@@ -746,7 +749,7 @@ private struct AccountRow: View {
         }
         .contextMenu {
             Button(language[.checkQuota]) { checkQuota() }
-                .disabled(quota == .loading)
+                .disabled(busy)
             Divider()
             if account.cooldownUntil != nil { Button(language[.clearCooldown]) { cooldown(false) } }
             if !cooling { Button(language[.markCooldown]) { cooldown(true) } }
@@ -785,7 +788,7 @@ private struct AccountRow: View {
                 .foregroundStyle(.orange)
         case let .loaded(accountQuota):
             VStack(alignment: .leading, spacing: 3.5) {
-                ForEach(accountQuota.groups, id: \.name) { group in
+                ForEach(Array(accountQuota.groups.enumerated()), id: \.offset) { _, group in
                     HStack(spacing: 8) {
                         Text(group.shortName)
                             .font(.system(size: 11.5, weight: .medium))
@@ -798,8 +801,12 @@ private struct AccountRow: View {
                         if let weekly = group.weeklyBucket {
                             bucketBadge(label: "7d", bucket: weekly, now: now)
                         }
+                        if group.fiveHourBucket == nil && group.weeklyBucket == nil, let first = group.buckets.first {
+                            bucketBadge(label: first.window, bucket: first, now: now)
+                        }
                         Spacer(minLength: 0)
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
             .padding(.top, 2)

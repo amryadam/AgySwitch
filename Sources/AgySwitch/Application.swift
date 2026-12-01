@@ -11,6 +11,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private let autoReloadKey = "autoReloadClientsOnSwitch"
     private var clientReloadTask: Task<Void, Never>?
     private let work = LocalWork()
+    private let quotaQueue = DispatchQueue(label: "com.agyacct.agyswitch.quota", qos: .userInitiated)
     private let preferences = UserDefaults.standard
     private let loginItem = LoginItem()
     private let popover = NSPopover()
@@ -54,6 +55,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         popover.contentViewController = host
 
         work.configure(automatic: model.automatic, cooldown: model.cooldown)
+        quotaQueue.async { QuotaFetcher.cleanupStaleTempDirectories() }
         reload()
     }
 
@@ -353,6 +355,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func checkQuotas(for accountIDs: [String], showFeedback: Bool) {
+        guard !model.busy else { return }
         let targets = accountIDs.filter { model.quotas[$0] != .loading }
         guard !targets.isEmpty else { return }
         guard let executable = Self.agyExecutable() else {
@@ -362,45 +365,73 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         for id in targets {
             model.quotas[id] = .loading
         }
+        let localWork = self.work
+        let queue = self.quotaQueue
         Task { [weak self] in
             guard let self else { return }
-            var anySuccess = false
-            await withTaskGroup(of: (String, QuotaState).self) { group in
-                for id in targets {
-                    let localWork = self.work
-                    group.addTask {
-                        do {
-                            let target = try await localWork.read { try $0.quotaTarget(accountID: id) }
-                            let fetched = try await Task.detached(priority: .userInitiated) {
-                                try QuotaFetcher.fetch(executable: executable,
-                                                       email: target.account.email,
-                                                       rawCredential: target.raw,
-                                                       isActive: target.isActive)
-                            }.value
-                            if let refreshedRaw = fetched.refreshedRaw, !target.isActive {
-                                try? await localWork.read {
-                                    try $0.persistRefreshedQuotaCredential(accountID: id,
-                                                                           previousRaw: target.raw,
-                                                                           updatedRaw: refreshedRaw)
-                                }
-                            }
-                            return (id, .loaded(fetched.quota))
-                        } catch {
-                            return (id, .failed)
-                        }
-                    }
-                }
-                for await (id, state) in group {
-                    if case .loaded = state { anySuccess = true }
-                    if self.model.pool.registry.accounts.contains(where: { $0.id == id }) {
-                        self.model.quotas[id] = state
-                    }
+            var succeeded = 0
+            for id in targets {
+                let state: QuotaState = await self.fetchSingleQuota(accountID: id,
+                                                                    executable: executable,
+                                                                    work: localWork,
+                                                                    queue: queue)
+                if case .loaded = state { succeeded += 1 }
+                if self.model.pool.registry.accounts.contains(where: { $0.id == id }) {
+                    self.model.quotas[id] = state
+                } else {
+                    self.model.quotas.removeValue(forKey: id)
                 }
             }
             if showFeedback {
-                self.show(MenuFeedback(anySuccess ? .success : .warning,
-                                       anySuccess ? .quotasRefreshed : .quotaUnavailable))
+                if succeeded == targets.count {
+                    self.show(MenuFeedback(.success, .quotasRefreshed))
+                } else if succeeded > 0 {
+                    self.show(MenuFeedback(.warning, .quotasPartial(succeeded: succeeded, total: targets.count)))
+                } else {
+                    self.show(MenuFeedback(.warning, .quotaUnavailable))
+                }
             }
+        }
+    }
+
+    private func fetchSingleQuota(accountID id: String, executable: URL,
+                                  work: LocalWork, queue: DispatchQueue) async -> QuotaState {
+        do {
+            let target = try await work.read { try $0.quotaTarget(accountID: id) }
+            let outcome: QuotaFetchOutcome = await withCheckedContinuation { continuation in
+                queue.async {
+                    let result = QuotaFetcher.fetch(executable: executable,
+                                                    email: target.account.email,
+                                                    rawCredential: target.raw,
+                                                    isActive: target.isActive)
+                    continuation.resume(returning: result)
+                }
+            }
+            if let refreshedRaw = outcome.refreshedRaw, !target.isActive {
+                try? await work.read {
+                    try $0.persistRefreshedQuotaCredential(accountID: id,
+                                                           previousRaw: target.raw,
+                                                           updatedRaw: refreshedRaw)
+                }
+            }
+            if target.isActive {
+                let stillActive = (try? await work.read {
+                    try $0.currentEmail() == target.account.email.lowercased()
+                }) ?? false
+                guard stillActive else { return .failed }
+            } else {
+                let isolated = (try? await work.read {
+                    try $0.verifyNonActiveIsolation(expectedLiveRaw: target.liveRaw,
+                                                    nonActiveEmail: target.account.email)
+                }) ?? false
+                guard isolated else { return .failed }
+            }
+            switch outcome.result {
+            case let .success(quota): return .loaded(quota)
+            case .failure: return .failed
+            }
+        } catch {
+            return .failed
         }
     }
 

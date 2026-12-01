@@ -19,7 +19,7 @@ public struct QuotaBucket: Equatable, Codable, Sendable {
         if let resetTime, resetTime <= now {
             return 100
         }
-        return Int((max(0, min(1, remainingFraction)) * 100).rounded())
+        return Int(floor(max(0, min(1, remainingFraction)) * 100))
     }
 
     public func remainingResetSeconds(at now: Double) -> Double? {
@@ -62,6 +62,18 @@ public struct AccountQuota: Equatable, Codable, Sendable {
         self.fetchedAt = fetchedAt
     }
 
+    private static let isoFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private static let isoStandard: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
     public static func parse(jsonData: Data, now: Double = Date().timeIntervalSince1970) throws -> AccountQuota {
         guard let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               (root["status"] as? String) == "SUCCESS",
@@ -93,11 +105,7 @@ public struct AccountQuota: Equatable, Codable, Sendable {
     }
 
     private static func parseISO8601(_ value: String) -> Double? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        guard let date = fractional.date(from: value) ?? standard.date(from: value) else { return nil }
+        guard let date = isoFractional.date(from: value) ?? isoStandard.date(from: value) else { return nil }
         let seconds = date.timeIntervalSince1970
         return seconds > 0 ? seconds : nil
     }
@@ -111,47 +119,61 @@ public enum QuotaState: Equatable {
 }
 
 public enum QuotaError: Error, Equatable {
-    case agyNotFound
     case commandFailed
     case timedOut
     case invalidResponse
+    case isolationViolated
 }
 
-public struct QuotaFetchResult: Equatable {
-    public let quota: AccountQuota
+public struct QuotaFetchOutcome: Equatable {
+    public let result: Result<AccountQuota, QuotaError>
     public let refreshedRaw: Data?
+
+    public init(result: Result<AccountQuota, QuotaError>, refreshedRaw: Data? = nil) {
+        self.result = result
+        self.refreshedRaw = refreshedRaw
+    }
 }
 
 public enum QuotaFetcher {
+    private static let tempPrefix = "agyswitch-quota-"
     private static let relativeAuthPath = ".gemini/antigravity-cli/antigravity-oauth-token"
+    private static let maxStdoutBytes = 2 * 1024 * 1024
+
+    /// Sweeps any leftover temp directories from a previous crash or forced exit.
+    public static func cleanupStaleTempDirectories(in directory: URL = FileManager.default.temporaryDirectory) {
+        let files = FileManager.default
+        guard let entries = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in entries where url.lastPathComponent.hasPrefix(tempPrefix) {
+            try? files.removeItem(at: url)
+        }
+    }
 
     /// Runs the official `agy -p /usage --output-format json` binary for a single account.
     /// For non-active accounts, isolates credentials in a private temp HOME with SSH_TTY set
     /// so `agy` uses its file backend without touching the live macOS Keychain login.
+    /// Always reads back any rotated credential before cleanup, even on command/parse failure.
     public static func fetch(executable: URL, email: String, rawCredential: Data, isActive: Bool,
                              timeout: TimeInterval = 25,
-                             now: () -> Double = { Date().timeIntervalSince1970 }) throws -> QuotaFetchResult {
+                             now: () -> Double = { Date().timeIntervalSince1970 }) -> QuotaFetchOutcome {
         let files = FileManager.default
         let tempHome = files.temporaryDirectory
-            .appendingPathComponent("agyswitch-quota-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(tempPrefix)\(UUID().uuidString)", isDirectory: true)
         var initialJSON: Data?
         var authFileURL: URL?
 
         if !isActive {
-            let json = try Identity.decodeCredentialJSON(rawCredential)
-            initialJSON = json
-            try files.createDirectory(at: tempHome, withIntermediateDirectories: true,
-                                      attributes: [.posixPermissions: 0o700])
-            let authDir = tempHome.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
-            try files.createDirectory(at: authDir, withIntermediateDirectories: true,
-                                      attributes: [.posixPermissions: 0o700])
-            let authFile = tempHome.appendingPathComponent(relativeAuthPath)
-            guard files.createFile(atPath: authFile.path, contents: json,
-                                   attributes: [.posixPermissions: 0o600]) else {
+            do {
+                let json = try Identity.decodeCredentialJSON(rawCredential)
+                initialJSON = json
+                try files.createDirectory(at: tempHome, withIntermediateDirectories: true,
+                                          attributes: [.posixPermissions: 0o700])
+            } catch {
                 try? files.removeItem(at: tempHome)
-                throw QuotaError.commandFailed
+                return QuotaFetchOutcome(result: .failure(.commandFailed))
             }
-            authFileURL = authFile
         }
 
         defer {
@@ -160,27 +182,56 @@ public enum QuotaFetcher {
             }
         }
 
+        if !isActive, let json = initialJSON {
+            let authDir = tempHome.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
+            let authFile = tempHome.appendingPathComponent(relativeAuthPath)
+            do {
+                try files.createDirectory(at: authDir, withIntermediateDirectories: true,
+                                          attributes: [.posixPermissions: 0o700])
+                guard files.createFile(atPath: authFile.path, contents: json,
+                                       attributes: [.posixPermissions: 0o600]) else {
+                    return QuotaFetchOutcome(result: .failure(.commandFailed))
+                }
+                authFileURL = authFile
+            } catch {
+                return QuotaFetchOutcome(result: .failure(.commandFailed))
+            }
+        }
+
         var env: [String: String] = [:]
         let currentEnv = ProcessInfo.processInfo.environment
-        for key in ["PATH", "LANG", "LC_ALL", "TMPDIR"] {
+        let passthrough = ["LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME", "SHELL",
+                           "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"]
+        for key in passthrough {
             if let value = currentEnv[key] { env[key] = value }
         }
+        let defaultPaths = [
+            files.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path,
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin"
+        ]
+        let existingPath = currentEnv["PATH"] ?? ""
+        let pathParts = (existingPath.isEmpty ? [] : existingPath.split(separator: ":").map(String.init)) + defaultPaths
+        var seenPaths = Set<String>()
+        env["PATH"] = pathParts.filter { seenPaths.insert($0).inserted }.joined(separator: ":")
+
         if isActive {
+            // Explicitly omit SSH_* so an SSH-launched app still reads macOS Keychain for the active account.
             env["HOME"] = files.homeDirectoryForCurrentUser.path
-            for key in ["SSH_TTY", "SSH_CLIENT", "SSH_CONNECTION"] {
-                if let value = currentEnv[key] { env[key] = value }
-            }
         } else {
             env["HOME"] = tempHome.path
             env["SSH_TTY"] = "/dev/agyswitch-usage"
         }
 
-        let output = try runProcess(executable: executable,
-                                    arguments: ["-p", "/usage", "--output-format", "json"],
-                                    workingDirectory: isActive ? files.temporaryDirectory : tempHome,
-                                    environment: env,
-                                    timeout: timeout)
+        let processResult = runProcess(executable: executable,
+                                       arguments: ["-p", "/usage", "--output-format", "json"],
+                                       workingDirectory: isActive ? files.temporaryDirectory : tempHome,
+                                       environment: env,
+                                       timeout: timeout)
 
+        // Always check for a rotated OAuth credential before tempHome is deleted, even if the command failed.
         var refreshedRaw: Data?
         if !isActive, let authFileURL, let initialJSON,
            let afterJSON = try? Data(contentsOf: authFileURL),
@@ -190,12 +241,21 @@ public enum QuotaFetcher {
             refreshedRaw = Identity.encodeKeychainPayload(json: afterJSON, matching: rawCredential)
         }
 
-        let quota = try AccountQuota.parse(jsonData: output, now: now())
-        return QuotaFetchResult(quota: quota, refreshedRaw: refreshedRaw)
+        switch processResult {
+        case let .failure(error):
+            return QuotaFetchOutcome(result: .failure(error), refreshedRaw: refreshedRaw)
+        case let .success(output):
+            do {
+                let quota = try AccountQuota.parse(jsonData: output, now: now())
+                return QuotaFetchOutcome(result: .success(quota), refreshedRaw: refreshedRaw)
+            } catch {
+                return QuotaFetchOutcome(result: .failure(.invalidResponse), refreshedRaw: refreshedRaw)
+            }
+        }
     }
 
     private static func runProcess(executable: URL, arguments: [String], workingDirectory: URL,
-                                   environment: [String: String], timeout: TimeInterval) throws -> Data {
+                                   environment: [String: String], timeout: TimeInterval) -> Result<Data, QuotaError> {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -211,40 +271,78 @@ public enum QuotaFetcher {
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
 
-        var stdoutData = Data()
-        let readGroup = DispatchGroup()
-        readGroup.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            readGroup.leave()
-        }
-        readGroup.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            _ = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            readGroup.leave()
-        }
-
         do {
             try process.run()
         } catch {
-            stdoutPipe.fileHandleForReading.closeFile()
-            stderrPipe.fileHandleForReading.closeFile()
-            throw QuotaError.commandFailed
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForWriting.close()
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForReading.close()
+            return .failure(.commandFailed)
+        }
+
+        // Close parent's write ends after launch so EOF arrives as soon as child closes them.
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
+
+        let bufferLock = NSLock()
+        var stdoutData = Data()
+        let stdoutHandle = stdoutPipe.fileHandleForReading
+        let stderrHandle = stderrPipe.fileHandleForReading
+
+        stdoutHandle.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            bufferLock.lock()
+            if stdoutData.count < maxStdoutBytes {
+                let remaining = maxStdoutBytes - stdoutData.count
+                stdoutData.append(chunk.prefix(remaining))
+            }
+            bufferLock.unlock()
+        }
+        stderrHandle.readabilityHandler = { handle in
+            if handle.availableData.isEmpty {
+                handle.readabilityHandler = nil
+            }
         }
 
         let timedOut = done.wait(timeout: .now() + timeout) == .timedOut
         if timedOut {
             process.terminate()
-            _ = done.wait(timeout: .now() + 2)
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            readGroup.wait()
-            throw QuotaError.timedOut
+            let exitedAfterTerm = done.wait(timeout: .now() + 2) == .success
+            if !exitedAfterTerm && process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                _ = done.wait(timeout: .now() + 1)
+            }
+        } else {
+            // Brief grace period for any final buffered stdout bytes after process exit,
+            // without blocking forever if a background descendant inherited the pipe.
+            Thread.sleep(forTimeInterval: 0.05)
         }
 
-        readGroup.wait()
-        guard process.terminationStatus == 0 else {
-            throw QuotaError.commandFailed
+        stdoutHandle.readabilityHandler = nil
+        stderrHandle.readabilityHandler = nil
+
+        if !timedOut {
+            // Drain any remaining readable bytes non-blockingly only if EOF is already signaled;
+            // readabilityHandler has already collected available chunks.
         }
-        return stdoutData
+
+        try? stdoutHandle.close()
+        try? stderrHandle.close()
+
+        if timedOut {
+            return .failure(.timedOut)
+        }
+        guard process.terminationReason == .exit && process.terminationStatus == 0 else {
+            return .failure(.commandFailed)
+        }
+        bufferLock.lock()
+        let resultData = stdoutData
+        bufferLock.unlock()
+        return .success(resultData)
     }
 }
