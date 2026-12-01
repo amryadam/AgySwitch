@@ -99,6 +99,7 @@ public struct LocalizedText: Equatable {
 
 public enum AppLabel: CaseIterable {
     case autoReload, reloadMenu, reloadClients, reloadingClients, reloadResult
+    case checkQuotas, checkQuota, checkingQuota, quotaUnavailable, quotasRefreshed
     case language, followSystem
     case listening, listenerStopped, refresh
     case enableLoginItem, disableLoginItem, openLogs, inspect, quit, more
@@ -119,6 +120,11 @@ public enum AppLabel: CaseIterable {
         case .reloadClients: return .init("Reload Clients", "立即重载")
         case .reloadingClients: return .init("Reloading clients…", "正在重载客户端…")
         case .reloadResult: return .init("Client reload", "客户端重载结果")
+        case .checkQuotas: return .init("Check Quotas", "查询配额")
+        case .checkQuota: return .init("Check Quota", "查询配额")
+        case .checkingQuota: return .init("Checking quota…", "正在查询配额…")
+        case .quotaUnavailable: return .init("Quota unavailable", "配额获取失败")
+        case .quotasRefreshed: return .init("Quotas updated", "配额已更新")
         case .language: return .init("Language", "语言")
         case .followSystem: return .init("Follow System", "跟随系统")
         case .listening: return .init("Watching local logs", "正在监听本地日志")

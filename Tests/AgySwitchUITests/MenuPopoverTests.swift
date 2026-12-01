@@ -130,9 +130,7 @@ final class MenuPopoverTests: XCTestCase {
             model.feedback = .switchResult(target: String(repeating: "w", count: 48), changed: true, offersReload: true)
             assertStable()
             let menuTitles = MoreButton(model: model).makeMenu().items.map(\.title)
-            XCTAssertFalse(menuTitles.contains {
-                $0.localizedCaseInsensitiveContains("quota") || $0.contains("额度") || $0.contains("风控")
-            })
+            XCTAssertTrue(menuTitles.contains(model.displayLanguage[.checkQuotas]))
 
             model.feedback = nil
             assertStable()

@@ -100,6 +100,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         case .reloadClients:
             guard !model.busy else { return }
             reloadClients()
+        case .checkAllQuotas:
+            checkQuotas(for: model.pool.registry.accounts.map(\.id), showFeedback: true)
+        case let .checkQuota(id):
+            checkQuotas(for: [id], showFeedback: false)
         case .refresh:
             reload(showFeedback: true)
         case .checkLogin: reload()
@@ -345,6 +349,58 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
                               alias.map(LocalizedText.switched) ?? AppLabel.reloadResult.text, detail: detail))
             if notifyOnCompletion, let alias { notify(alias: alias, body: detail.localized(in: language)) }
 
+        }
+    }
+
+    private func checkQuotas(for accountIDs: [String], showFeedback: Bool) {
+        let targets = accountIDs.filter { model.quotas[$0] != .loading }
+        guard !targets.isEmpty else { return }
+        guard let executable = Self.agyExecutable() else {
+            show(MenuFeedback(.warning, AppError.agyNotFound.text))
+            return
+        }
+        for id in targets {
+            model.quotas[id] = .loading
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            var anySuccess = false
+            await withTaskGroup(of: (String, QuotaState).self) { group in
+                for id in targets {
+                    let localWork = self.work
+                    group.addTask {
+                        do {
+                            let target = try await localWork.read { try $0.quotaTarget(accountID: id) }
+                            let fetched = try await Task.detached(priority: .userInitiated) {
+                                try QuotaFetcher.fetch(executable: executable,
+                                                       email: target.account.email,
+                                                       rawCredential: target.raw,
+                                                       isActive: target.isActive)
+                            }.value
+                            if let refreshedRaw = fetched.refreshedRaw, !target.isActive {
+                                try? await localWork.read {
+                                    try $0.persistRefreshedQuotaCredential(accountID: id,
+                                                                           previousRaw: target.raw,
+                                                                           updatedRaw: refreshedRaw)
+                                }
+                            }
+                            return (id, .loaded(fetched.quota))
+                        } catch {
+                            return (id, .failed)
+                        }
+                    }
+                }
+                for await (id, state) in group {
+                    if case .loaded = state { anySuccess = true }
+                    if self.model.pool.registry.accounts.contains(where: { $0.id == id }) {
+                        self.model.quotas[id] = state
+                    }
+                }
+            }
+            if showFeedback {
+                self.show(MenuFeedback(anySuccess ? .success : .warning,
+                                       anySuccess ? .quotasRefreshed : .quotaUnavailable))
+            }
         }
     }
 

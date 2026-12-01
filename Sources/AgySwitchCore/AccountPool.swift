@@ -91,6 +91,29 @@ public final class AccountPool {
 
     public func currentEmail() throws -> String? { try active()?.identity.email.lowercased() }
 
+    public func quotaTarget(accountID: String) throws -> (account: Account, raw: Data, isActive: Bool) {
+        try store.locked { registry in
+            let account = registry.accounts[try index(for: accountID, in: registry)]
+            let activeLogin = try active()
+            let isActive = activeLogin?.identity.email.lowercased() == account.email.lowercased()
+            if isActive, let activeLogin {
+                return (account, activeLogin.raw, true)
+            }
+            guard let raw = try vault.read(account) else { throw AppError.missingSnapshot }
+            return (account, raw, false)
+        }
+    }
+
+    public func persistRefreshedQuotaCredential(accountID: String, previousRaw: Data, updatedRaw: Data) throws {
+        try store.locked(write: true) { registry in
+            let account = registry.accounts[try index(for: accountID, in: registry)]
+            let identity = try Identity.parse(updatedRaw)
+            guard identity.email.lowercased() == account.email.lowercased() else { return }
+            guard try vault.read(account) == previousRaw else { return }
+            try vault.write(account, raw: updatedRaw)
+        }
+    }
+
     public func inspect(logDirectory: URL) throws -> PoolCheck {
         try store.locked { registry in
             let active = try active()

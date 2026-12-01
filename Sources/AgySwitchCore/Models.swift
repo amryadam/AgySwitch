@@ -13,6 +13,13 @@ public struct Identity: Equatable {
     }
 
     static func credentialObject(_ raw: Data) throws -> [String: Any] {
+        let bytes = try decodeCredentialJSON(raw)
+        // Python json.loads(bytes) also accepts a UTF-8 BOM and UTF-16/32.
+        guard let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else { throw invalid }
+        return object
+    }
+
+    public static func decodeCredentialJSON(_ raw: Data) throws -> Data {
         let prefix = Data("go-keyring-base64:".utf8)
         var bytes = raw
         if bytes.starts(with: [48, 120]) || bytes.starts(with: [48, 88]) {
@@ -26,9 +33,22 @@ public struct Identity: Equatable {
             }
             bytes = decoded
         }
-        // Python json.loads(bytes) also accepts a UTF-8 BOM and UTF-16/32.
-        guard let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else { throw invalid }
-        return object
+        guard (try? JSONSerialization.jsonObject(with: bytes)) is [String: Any] else { throw invalid }
+        return bytes
+    }
+
+    public static func encodeKeychainPayload(json: Data, matching original: Data) -> Data {
+        let prefix = Data("go-keyring-base64:".utf8)
+        var unwrapped = original
+        if unwrapped.starts(with: [48, 120]) || unwrapped.starts(with: [48, 88]) {
+            if let decoded = Data(hexBytes: unwrapped.dropFirst(2)) { unwrapped = decoded }
+        } else if let decoded = Data(hexBytes: unwrapped) {
+            unwrapped = decoded
+        }
+        if unwrapped.starts(with: prefix) {
+            return prefix + json.base64EncodedData()
+        }
+        return json
     }
 
     private static let invalid = AppError.invalidCredential

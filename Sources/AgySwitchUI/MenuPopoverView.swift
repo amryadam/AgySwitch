@@ -4,6 +4,7 @@ import SwiftUI
 public enum MenuAction {
     case refresh, checkLogin, inspect, openLogs, toggleLoginItem, quit
     case reloadClients, setAutoReload(Bool)
+    case checkAllQuotas, checkQuota(String)
     case beginAddAccount
     case save(alias: String, email: String)
     case select(String), next, rename(id: String, alias: String), remove(String)
@@ -70,6 +71,8 @@ public final class MenuModel: ObservableObject {
     @Published public private(set) var refreshError: AppError?
     @Published public var accountActionInProgress = false
     @Published public var pendingClientReloads = 0
+    @Published public var quotas: [String: QuotaState] = [:]
+    public var checkingQuotas: Bool { quotas.values.contains(.loading) }
     public var busy: Bool { accountActionInProgress || pendingClientReloads > 0 }
     @Published public var showsAddAccount = false
     @Published public var signInStarted = false {
@@ -110,6 +113,8 @@ public final class MenuModel: ObservableObject {
         }
         guard pool != snapshot else { return false }
         pool = snapshot
+        let validIDs = Set(snapshot.registry.accounts.map(\.accountID))
+        quotas = quotas.filter { validIDs.contains($0.key) }
         return true
     }
 
@@ -150,7 +155,7 @@ public final class MenuModel: ObservableObject {
 }
 
 public struct MenuPopoverView: View {
-    public static let width: CGFloat = 316
+    public static let width: CGFloat = 336
     public static let symbol = "arrow.left.arrow.right"
 
     @ObservedObject private var model: MenuModel
@@ -259,6 +264,20 @@ public struct MenuPopoverView: View {
             .accessibilityLabel(language[.addAccount])
             .accessibilityAddTraits(model.showsAddAccount ? .isSelected : [])
 
+            Button { model.send(.checkAllQuotas) } label: {
+                Group {
+                    if model.checkingQuotas {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "gauge.with.dots.needle.50percent")
+                    }
+                }
+                .frame(width: 24, height: 24)
+            }
+            .buttonStyle(QuietIconStyle())
+            .disabled(accounts.isEmpty || model.checkingQuotas)
+            .accessibilityLabel(language[.checkQuotas])
+
             Button { model.send(.refresh) } label: {
                 Image(systemName: "arrow.clockwise")
                     .frame(width: 24, height: 24)
@@ -364,7 +383,10 @@ public struct MenuPopoverView: View {
         VStack(spacing: 2) {
             ForEach(accounts) { account in
                 AccountRow(account: account, active: activeID == account.id, date: referenceDate, language: language,
-                           busy: model.busy, hovered: model.hoveredAccount == account.id, select: { model.send(.select(account.id)) },
+                           busy: model.busy, hovered: model.hoveredAccount == account.id,
+                           quota: model.quotas[account.id] ?? .idle,
+                           select: { model.send(.select(account.id)) },
+                           checkQuota: { model.send(.checkQuota(account.id)) },
                            cooldown: { model.send(.cooldown(id: account.id, mark: $0)) },
                            rename: { begin(.rename(account.id), value: account.alias) },
                            remove: { removal = account })
@@ -589,6 +611,7 @@ struct MoreButton: View {
         }
         add(.autoReload, .setAutoReload(!model.autoReload), checked: model.autoReload)
         add(.reloadMenu, .reloadClients, enabled: !model.busy)
+        add(.checkQuotas, .checkAllQuotas, enabled: !model.pool.registry.accounts.isEmpty && !model.checkingQuotas)
         menu.addItem(.separator())
         add(model.opensAtLogin ? .disableLoginItem : .enableLoginItem, .toggleLoginItem)
         add(.openLogs, .openLogs)
@@ -671,7 +694,9 @@ private struct AccountRow: View {
     let language: DisplayLanguage
     let busy: Bool
     let hovered: Bool
+    let quota: QuotaState
     let select: () -> Void
+    let checkQuota: () -> Void
     let cooldown: (Bool) -> Void
     let rename: () -> Void
     let remove: () -> Void
@@ -682,29 +707,33 @@ private struct AccountRow: View {
         let now = (date ?? countdownDate).timeIntervalSince1970
         let cooling = account.cooling(at: now)
         Button(action: select) {
-            HStack(spacing: 8) {
-                rowIdentity
-                Spacer(minLength: 1)
-                if active {
-                    Label(language[.active], systemImage: "checkmark")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                        .fixedSize()
-                } else if cooling, let until = account.cooldownUntil {
-                    let remaining = LocalizedText.cooldownCountdown(until - now)
-                    Text(remaining.localized(in: language))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .font(.system(size: 10, weight: .medium))
-                        .accessibilityLabel(LocalizedText.cooldownEndsIn(remaining).localized(in: language))
-                        .fixedSize()
-                    dot(.orange)
-                } else {
-                    dot(.green).accessibilityLabel(language[.available])
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    rowIdentity
+                    Spacer(minLength: 1)
+                    if active {
+                        Label(language[.active], systemImage: "checkmark")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .fixedSize()
+                    } else if cooling, let until = account.cooldownUntil {
+                        let remaining = LocalizedText.cooldownCountdown(until - now)
+                        Text(remaining.localized(in: language))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10, weight: .medium))
+                            .accessibilityLabel(LocalizedText.cooldownEndsIn(remaining).localized(in: language))
+                            .fixedSize()
+                        dot(.orange)
+                    } else {
+                        dot(.green).accessibilityLabel(language[.available])
+                    }
                 }
+                quotaStrip(at: now)
             }
             .padding(.horizontal, 10)
-            .frame(height: 43)
+            .padding(.vertical, quota == .idle ? 5 : 7)
+            .frame(minHeight: 43)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
@@ -716,6 +745,9 @@ private struct AccountRow: View {
                       : Color.primary.opacity(hovered ? 0.065 : 0))
         }
         .contextMenu {
+            Button(language[.checkQuota]) { checkQuota() }
+                .disabled(quota == .loading)
+            Divider()
             if account.cooldownUntil != nil { Button(language[.clearCooldown]) { cooldown(false) } }
             if !cooling { Button(language[.markCooldown]) { cooldown(true) } }
             Button(language[.renameAlias]) { rename() }
@@ -733,6 +765,66 @@ private struct AccountRow: View {
                 countdownDate = .now
             }
         }
+    }
+
+    @ViewBuilder
+    private func quotaStrip(at now: Double) -> some View {
+        switch quota {
+        case .idle:
+            EmptyView()
+        case .loading:
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini).scaleEffect(0.75)
+                Text(language[.checkingQuota])
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+        case .failed:
+            Text(language[.quotaUnavailable])
+                .font(.system(size: 10))
+                .foregroundStyle(.orange)
+        case let .loaded(accountQuota):
+            VStack(alignment: .leading, spacing: 2.5) {
+                ForEach(accountQuota.groups, id: \.name) { group in
+                    HStack(spacing: 6) {
+                        Text(group.shortName)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 60, alignment: .leading)
+                            .lineLimit(1)
+                        if let fiveHour = group.fiveHourBucket {
+                            bucketBadge(label: "5h", bucket: fiveHour, now: now)
+                        }
+                        if let weekly = group.weeklyBucket {
+                            bucketBadge(label: "7d", bucket: weekly, now: now)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .padding(.top, 1)
+        }
+    }
+
+    private func bucketBadge(label: String, bucket: QuotaBucket, now: Double) -> some View {
+        let pct = bucket.effectiveRemainingPercent(at: now)
+        let color: Color = pct >= 50 ? .green : (pct >= 15 ? .orange : .red)
+        return HStack(spacing: 2.5) {
+            Text(label)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+            Text("\(pct)%")
+                .font(.system(size: 9.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+            if pct < 100, let remaining = bucket.remainingResetSeconds(at: now) {
+                Text("(\(LocalizedText.cooldownCountdown(remaining).localized(in: language)))")
+                    .font(.system(size: 9))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .fixedSize()
     }
 
     private var rowIdentity: some View {
