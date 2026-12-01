@@ -155,7 +155,7 @@ public final class MenuModel: ObservableObject {
 }
 
 public struct MenuPopoverView: View {
-    public static let width: CGFloat = 336
+    public static let width: CGFloat = 400
     public static let symbol = "arrow.left.arrow.right"
 
     @ObservedObject private var model: MenuModel
@@ -198,7 +198,7 @@ public struct MenuPopoverView: View {
     private var language: DisplayLanguage { model.displayLanguage }
 
     public var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             header
             hairline
             if let error = model.refreshError {
@@ -212,8 +212,8 @@ public struct MenuPopoverView: View {
             hairline
             footer
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: model.pool.currentEmail) { _ in
@@ -241,23 +241,23 @@ public struct MenuPopoverView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             Image(systemName: Self.symbol)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Text("AgySwitch")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 16.5, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Circle()
                 .fill(model.listening ? Color.green : Color.secondary.opacity(0.38))
-                .frame(width: 5, height: 5)
+                .frame(width: 6, height: 6)
                 .accessibilityLabel(language[model.listening ? .listening : .listenerStopped])
             Spacer()
             Button { model.showsAddAccount.toggle() } label: {
                 Image(systemName: "plus")
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7)
                         .fill(Color.accentColor.opacity(model.showsAddAccount ? 0.14 : 0)))
             }
             .buttonStyle(QuietIconStyle())
@@ -267,12 +267,12 @@ public struct MenuPopoverView: View {
             Button { model.send(.checkAllQuotas) } label: {
                 Group {
                     if model.checkingQuotas {
-                        ProgressView().controlSize(.mini)
+                        ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: "gauge.with.dots.needle.50percent")
                     }
                 }
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
             }
             .buttonStyle(QuietIconStyle())
             .disabled(accounts.isEmpty || model.checkingQuotas)
@@ -280,7 +280,7 @@ public struct MenuPopoverView: View {
 
             Button { model.send(.refresh) } label: {
                 Image(systemName: "arrow.clockwise")
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(QuietIconStyle())
             .disabled(model.busy)
@@ -288,7 +288,7 @@ public struct MenuPopoverView: View {
             MoreButton(model: model)
         }
         .padding(.leading, 3)
-        .frame(height: 26)
+        .frame(height: 30)
     }
 
     private var hairline: some View {
@@ -297,9 +297,9 @@ public struct MenuPopoverView: View {
     }
 
     private var addAccountCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(language[.addAccount])
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             if model.signInStarted {
                 Text(language[accounts.isEmpty ? .addFirstAccountAfterLaunch : .addAccountAfterLaunch])
@@ -312,37 +312,37 @@ public struct MenuPopoverView: View {
                 Text(language[.manualSignInGuide])
             }
         }
-        .font(.system(size: 11))
+        .font(.system(size: 12.5))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(12)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
     }
 
     private func signInButton(_ title: AppLabel) -> some View {
         Button(language[title]) { model.send(.beginAddAccount) }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .controlSize(.regular)
             .disabled(model.busy)
     }
 
     private func saveCapsule(_ email: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: "person.crop.circle.badge.plus")
-                    .font(.system(size: 18, weight: .regular))
+                    .font(.system(size: 21, weight: .regular))
                     .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(language[.unsavedAccount])
-                        .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
                         .fixedSize()
-                    Text(email).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Text(email).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 2)
                 if editor != .save(email) {
                     Button(language[.save]) { model.send(.save(alias: model.pool.suggestedAlias, email: email)) }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .fixedSize()
                         .disabled(model.busy)
                         .contextMenu {
@@ -352,28 +352,28 @@ public struct MenuPopoverView: View {
             }
             if editor == .save(email) { aliasEditor(.save(email)) }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.opacity(0.09)))
     }
 
     @ViewBuilder private var accountList: some View {
         if accounts.isEmpty {
             if model.unsavedEmail == nil && model.refreshError == nil {
-                HStack(spacing: 9) {
-                    Image(systemName: "person.2").font(.system(size: 15)).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Image(systemName: "person.2").font(.system(size: 18)).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(language[.noAccounts]).font(.system(size: 12, weight: .medium))
+                        Text(language[.noAccounts]).font(.system(size: 14, weight: .medium))
                         Text(language[.noAccountsHint])
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
             }
         } else if accounts.count > 7 {
-            ScrollView { rows }.frame(height: 305)
+            ScrollView { rows }.frame(height: 370)
         } else {
             rows
         }
@@ -401,10 +401,10 @@ public struct MenuPopoverView: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 Text(language[.autoSwitch])
-                    .font(.system(size: 12.5, weight: .regular))
+                    .font(.system(size: 14, weight: .regular))
                     .fixedSize()
                 Spacer(minLength: 4)
                 Menu {
@@ -423,12 +423,12 @@ public struct MenuPopoverView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Text("\(model.cooldown / 3600)h").monospacedDigit()
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 7.5, weight: .semibold))
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 8.5, weight: .semibold))
                     }
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                 }
                 .menuStyle(.borderlessButton)
@@ -441,32 +441,32 @@ public struct MenuPopoverView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .tint(.accentColor)
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .accessibilityLabel(language[.autoSwitch])
             }
             .padding(.horizontal, 3)
 
             Button { model.send(.next) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     Text(language[.switchNext])
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .fixedSize()
                     Spacer(minLength: 4)
                     ZStack(alignment: .trailing) {
                         if model.busy {
-                            ProgressView().controlSize(.mini).accessibilityLabel(language[.working])
+                            ProgressView().controlSize(.small).accessibilityLabel(language[.working])
                         } else {
                             Text("⌘↩")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.tertiary)
                         }
                     }
-                    .frame(width: 24, height: 18, alignment: .trailing)
+                    .frame(width: 28, height: 20, alignment: .trailing)
                 }
-                .padding(.horizontal, 10)
-                .frame(height: 30)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(ActionBarStyle())
@@ -483,22 +483,22 @@ public struct MenuPopoverView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 48, alignment: .topLeading)
+            .frame(height: 56, alignment: .topLeading)
         }
     }
 
     private func feedbackView(_ feedback: MenuFeedback) -> some View {
-        HStack(alignment: .top, spacing: 7) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: feedback.icon)
                 .foregroundStyle(feedback.kind == .warning ? Color.orange : Color.accentColor)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
                     Text(feedback.title.localized(in: language)).fontWeight(.medium)
                     if feedback.offersReload && !model.autoReload {
                         Spacer(minLength: 2)
                         Button(language[.reloadClients]) { model.send(.reloadClients) }
-                            .controlSize(.mini)
+                            .controlSize(.small)
                             .fixedSize()
                             .disabled(model.busy)
                     }
@@ -506,26 +506,26 @@ public struct MenuPopoverView: View {
                 if let detail = feedback.detail { Text(detail.localized(in: language)).foregroundStyle(.secondary) }
             }
         }
-        .font(.system(size: 11))
+        .font(.system(size: 12.5))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.045)))
     }
 
     private func aliasEditor(_ editing: Editor) -> some View {
         HStack(spacing: 6) {
             TextField(language[editing.placeholder], text: $input)
-                .font(.system(size: 12))
+                .font(.system(size: 13.5))
                 .focused($focused)
                 .onAppear { focused = true }
                 .onSubmit { submit(editing) }
                 .onExitCommand { editor = nil }
             Button(language[editing.buttonTitle]) { submit(editing) }
-                .controlSize(.small)
+                .controlSize(.regular)
                 .disabled(input.isEmpty || model.busy)
             Button { editor = nil } label: {
-                Image(systemName: "xmark").frame(width: 18, height: 20)
+                Image(systemName: "xmark").frame(width: 22, height: 22)
             }
             .buttonStyle(QuietIconStyle())
             .accessibilityLabel(language[.cancelEdit])
@@ -582,7 +582,7 @@ struct MoreButton: View {
                 tracking = false
             }
         } label: {
-            Image(systemName: "ellipsis").frame(width: 24, height: 24)
+            Image(systemName: "ellipsis").frame(width: 28, height: 28)
         }
         .buttonStyle(QuietIconStyle(tracking: tracking))
         .background(Anchor(view: anchor))
@@ -638,10 +638,10 @@ private struct QuietIconStyle: ButtonStyle {
         @State private var hovered = false
         var body: some View {
             label
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.secondary)
                 .opacity(enabled ? 1 : 0.45)
-                .background(RoundedRectangle(cornerRadius: 6)
+                .background(RoundedRectangle(cornerRadius: 7)
                     .fill(Color.primary.opacity(pressed ? 0.12 : hovered && enabled ? 0.06 : 0)))
                 .contentShape(Rectangle())
                 .onHover { hovered = $0 }
@@ -707,13 +707,13 @@ private struct AccountRow: View {
         let now = (date ?? countdownDate).timeIntervalSince1970
         let cooling = account.cooling(at: now)
         Button(action: select) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     rowIdentity
                     Spacer(minLength: 1)
                     if active {
                         Label(language[.active], systemImage: "checkmark")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Color.accentColor)
                             .fixedSize()
                     } else if cooling, let until = account.cooldownUntil {
@@ -721,7 +721,7 @@ private struct AccountRow: View {
                         Text(remaining.localized(in: language))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .accessibilityLabel(LocalizedText.cooldownEndsIn(remaining).localized(in: language))
                             .fixedSize()
                         dot(.orange)
@@ -731,9 +731,9 @@ private struct AccountRow: View {
                 }
                 quotaStrip(at: now)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, quota == .idle ? 5 : 7)
-            .frame(minHeight: 43)
+            .padding(.horizontal, 12)
+            .padding(.vertical, quota == .idle ? 7 : 9)
+            .frame(minHeight: 52)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
@@ -773,24 +773,24 @@ private struct AccountRow: View {
         case .idle:
             EmptyView()
         case .loading:
-            HStack(spacing: 5) {
-                ProgressView().controlSize(.mini).scaleEffect(0.75)
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
                 Text(language[.checkingQuota])
-                    .font(.system(size: 10))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
         case .failed:
             Text(language[.quotaUnavailable])
-                .font(.system(size: 10))
+                .font(.system(size: 11.5))
                 .foregroundStyle(.orange)
         case let .loaded(accountQuota):
-            VStack(alignment: .leading, spacing: 2.5) {
+            VStack(alignment: .leading, spacing: 3.5) {
                 ForEach(accountQuota.groups, id: \.name) { group in
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text(group.shortName)
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .frame(width: 60, alignment: .leading)
+                            .frame(width: 74, alignment: .leading)
                             .lineLimit(1)
                         if let fiveHour = group.fiveHourBucket {
                             bucketBadge(label: "5h", bucket: fiveHour, now: now)
@@ -802,24 +802,24 @@ private struct AccountRow: View {
                     }
                 }
             }
-            .padding(.top, 1)
+            .padding(.top, 2)
         }
     }
 
     private func bucketBadge(label: String, bucket: QuotaBucket, now: Double) -> some View {
         let pct = bucket.effectiveRemainingPercent(at: now)
         let color: Color = pct >= 50 ? .green : (pct >= 15 ? .orange : .red)
-        return HStack(spacing: 2.5) {
+        return HStack(spacing: 3) {
             Text(label)
-                .font(.system(size: 9.5))
+                .font(.system(size: 11.5))
                 .foregroundStyle(.tertiary)
             Text("\(pct)%")
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(color)
             if pct < 100, let remaining = bucket.remainingResetSeconds(at: now) {
                 Text("(\(LocalizedText.cooldownCountdown(remaining).localized(in: language)))")
-                    .font(.system(size: 9))
+                    .font(.system(size: 11))
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)
             }
@@ -828,12 +828,12 @@ private struct AccountRow: View {
     }
 
     private var rowIdentity: some View {
-        VStack(alignment: .leading, spacing: 2.5) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(account.alias)
-                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                .font(.system(size: 14.5, weight: active ? .semibold : .medium))
                 .lineLimit(1)
             Text(account.email)
-                .font(.system(size: 10.5))
+                .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -842,6 +842,6 @@ private struct AccountRow: View {
     }
 
     private func dot(_ color: Color) -> some View {
-        Circle().fill(color).frame(width: 5, height: 5).padding(.trailing, 3)
+        Circle().fill(color).frame(width: 6, height: 6).padding(.trailing, 3)
     }
 }
